@@ -1289,6 +1289,65 @@ let request_config_file_sync ~__context ~host:_ ~hash:_ =
   let master_address = Helpers.get_main_ip_address ~__context in
   Config_file_sync.fetch_config_files ~master_address
 
+(* Split host[:port], [ipv6][:port] or a bare IPv6 address into target and
+   port. The target goes into the rsyslog config, so only host name and IP
+   address characters are accepted. *)
+let parse_syslog_destination destination =
+  let invalid () =
+    raise
+      Api_errors.(
+        Server_error (invalid_value, ["syslog_destination"; destination])
+      )
+  in
+  let target, port =
+    match
+      ( String.starts_with ~prefix:"[" destination
+      , String.index_opt destination ']'
+      )
+    with
+    | true, Some i -> (
+        let target = String.sub destination 1 (i - 1) in
+        match
+          String.sub destination (i + 1) (String.length destination - i - 1)
+        with
+        | "" ->
+            (target, "514")
+        | rest when String.starts_with ~prefix:":" rest ->
+            (target, String.sub rest 1 (String.length rest - 1))
+        | _ ->
+            invalid ()
+      )
+    | true, None ->
+        invalid ()
+    | false, _ -> (
+      match String.split_on_char ':' destination with
+      | [target] ->
+          (target, "514")
+      | [target; port] ->
+          (target, port)
+      | _ ->
+          (destination, "514")
+    )
+  in
+  let is_target_char = function
+    | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '.' | ':' | '-' ->
+        true
+    | _ ->
+        false
+  in
+  if target = "" || not (String.for_all is_target_char target) then invalid () ;
+  let port =
+    match int_of_string_opt port with
+    | Some p
+      when String.for_all (function '0' .. '9' -> true | _ -> false) port
+           && p >= 1
+           && p <= 65535 ->
+        p
+    | _ ->
+        invalid ()
+  in
+  (target, port)
+
 (* Host parameter will just be me, as message forwarding layer ensures this call has been forwarded correctly *)
 let syslog_reconfigure ~__context ~host:_ =
   let localhost = Helpers.get_localhost ~__context in
@@ -1296,13 +1355,18 @@ let syslog_reconfigure ~__context ~host:_ =
   let destination =
     try List.assoc "syslog_destination" logging with _ -> ""
   in
-  let flag =
-    match destination with "" -> "--noremote" | _ -> "--remote=" ^ destination
+  let args =
+    match destination with
+    | "" ->
+        ["--noremote"]
+    | _ ->
+        let target, port = parse_syslog_destination destination in
+        ["--remote-target=" ^ target; "--remote-port=" ^ string_of_int port]
   in
   let (_ : string * string) =
     Forkhelpers.execute_command_get_output
       !Xapi_globs.xe_syslog_reconfigure
-      [flag]
+      args
   in
   ()
 

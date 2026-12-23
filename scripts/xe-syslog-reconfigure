@@ -1,23 +1,54 @@
 #!/bin/sh
 
+conf=/etc/rsyslog.d/remote.conf
 remote=0
 
 while [ -n "$1" ]
 do
   case "$1" in
-    --remote=*)
+    --remote-target=*)
       remote=1
-      host=${1#--remote=};;
+      target=${1#--remote-target=};;
+    --remote-port=*)
+      port=${1#--remote-port=};;
     --noremote)
       remote=0;;
   esac
   shift
 done
 
+new=$(mktemp "$conf.XXXXXX") || exit 1
+trap 'rm -f "$new"' EXIT
 
-echo "# /etc/rsyslog.d/remote.conf is managed by xe-syslog-reconfigure (do not edit)" > /etc/rsyslog.d/remote.conf
+echo "# $conf is managed by xe-syslog-reconfigure (do not edit)" > "$new"
 if [ $remote -eq 1 ]; then
-  echo "*.* @$host" >> /etc/rsyslog.d/remote.conf
+  # Own queue and retry: messages wait while the destination cannot be
+  # reached, and local logging never waits for the remote action. The queue
+  # is sent at a limited rate, so a small receiver keeps up
+  cat >> "$new" <<EOF
+*.* action(
+  type="omfwd"
+  target="$target"
+  port="${port:-514}"
+  protocol="udp"
+  action.resumeRetryCount="-1"
+  action.resumeInterval="10"
+  action.resumeIntervalMax="300"
+  queue.type="LinkedList"
+  queue.dequeueBatchSize="32"
+  queue.dequeueSlowdown="1000"
+  queue.size="10000"
+  queue.timeoutEnqueue="0"
+  queue.discardMark="9000"
+  queue.discardSeverity="7"
+)
+EOF
 fi
 
+if cmp -s "$new" "$conf"; then
+  exit 0
+fi
+
+chmod 644 "$new"
+mv -f "$new" "$conf"
 systemctl restart rsyslog
