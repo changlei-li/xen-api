@@ -429,6 +429,11 @@ let update_env __context sync_keys =
   switched_sync Xapi_globs.sync_ntp_config (fun () ->
       Xapi_host.sync_ntp_config ~__context ~host:localhost
   ) ;
+  switched_sync Xapi_globs.sync_syslog_config (fun () ->
+      log_and_ignore_exn (fun () ->
+          Xapi_host.syslog_reconfigure ~__context ~host:localhost
+      )
+  ) ;
   switched_sync Xapi_globs.sync_timezone (fun () ->
       let timezone =
         try

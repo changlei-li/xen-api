@@ -369,6 +369,8 @@ let sync_max_cstate = "sync_max_cstate"
 
 let sync_ntp_config = "sync_ntp_config"
 
+let sync_syslog_config = "sync_syslog_config"
+
 let sync_timezone = "sync_timezone"
 
 let sync_secure_boot = "sync_secure_boot"
